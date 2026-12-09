@@ -2,87 +2,111 @@ using UnityEngine;
 
 public class ZoneController : MonoBehaviour
 {
-    [Header("ข้อมูลประจำโซน (ลากไฟล์ ZoneData มาใส่)")]
-    [SerializeField] private ZoneData zoneData;
+    [Header("ข้อมูลพื้นฐานของโซน")]
+    public string zoneName = "Reading Zone";
+    public float basePowerLoad = 16f;        // ค่าไฟพื้นฐานของโซน (kW) ตามตารางที่ 2
+    public bool isPowerOn = true;            // สถานะเปิด-ปิดไฟและแอร์ของโซน
 
-    [Header("การแสดงผลและจุดนั่งในฉาก")]
-    [SerializeField] private Renderer floorHighlightRenderer;
-    [Tooltip("ลากจุดวางเก้าอี้ในโซนมาใส่ (ถ้ายังไม่วางเก้าอี้ ระบบจะใช้จุดกึ่งกลางโซนแทนอัตโนมัติ)")]
-    [SerializeField] private Transform[] seatPoints;
+    [Header("จุดที่นั่งในโซน (Seat Points)")]
+    public Transform[] seatPoints;
+    private StudentAI[] seatOccupants;
 
-    private bool isZonePoweredOn = false;
-    private int currentOccupants = 0;
+    [Header("วัตถุแสดงผลในฉาก (ไม่ใส่ก็ได้)")]
+    [SerializeField] private GameObject[] zoneLightsOrEffects; // ไฟหรือเอฟเฟกต์แอร์ในโซน
 
-    public ZoneData Data => zoneData;
-    public bool IsPoweredOn => isZonePoweredOn;
-    public bool HasAvailableSeat => zoneData != null && currentOccupants < zoneData.maxCapacity;
-
-    private void Start()
+    private void Awake()
     {
-        UpdateZoneVisual();
-    }
-
-    // 1. เอาฟังก์ชันนี้ไปเสียบในช่อง OnClicked() ของ ClickTrigger
-    public void ToggleZonePower()
-    {
-        if (zoneData == null)
+        if (seatPoints != null)
         {
-            Debug.LogWarning($"ยังไม่ได้ใส่ไฟล์ ZoneData ให้กับ {gameObject.name}");
-            return;
+            seatOccupants = new StudentAI[seatPoints.Length];
         }
-
-        isZonePoweredOn = !isZonePoweredOn;
-        float deltaKW = isZonePoweredOn ? zoneData.baseLoadKW : -zoneData.baseLoadKW;
-
-        GameEvents.OnPowerLoadChanged?.Invoke(deltaKW);
-        UpdateZoneVisual();
-
-        Debug.Log($"[{zoneData.zoneName}] {(isZonePoweredOn ? "เปิดไฟ/แอร์" : "ปิดไฟ/แอร์")} ({deltaKW:+#;-#;0} kW)");
+        UpdateVisuals();
     }
 
-    // 2. เช็กว่านักศึกษานั่งโซนนี้ได้ไหม (ถูกกฎระเบียบ + ที่นั่งยังไม่เต็ม)
-    public bool CanAcceptStudent(bool isGroup, bool hasOpenDrink)
-    {
-        if (zoneData == null) return false;
-        if (currentOccupants >= zoneData.maxCapacity) return false;
-        if (isGroup && !zoneData.allowGroupStudy) return false;
-        if (hasOpenDrink && !zoneData.allowOpenDrinks) return false;
+    // --- ส่วนจัดการพลังงานไฟฟ้าของโซน ---
 
-        return true;
+    // คืนค่าพลังงานที่ใช้จริง ณ ปัจจุบัน (ถ้าปิดไฟจะเป็น 0 kW)
+    public float GetCurrentPowerLoad()
+    {
+        return isPowerOn ? basePowerLoad : 0f;
     }
 
-    // 3. อัปเดตจำนวนคนเข้า-ออกโซน (เตรียมไว้ให้ StudentAI และระบบลากย้ายเรียกใช้)
-    public void AddOccupant()
+    // เช็กว่ากำลังเปิดไฟ/แอร์ทิ้งไว้ในขณะที่ไม่มีนักศึกษานั่งเลยหรือไม่
+    public bool IsWastingEnergy()
     {
-        if (zoneData == null) return;
-        currentOccupants = Mathf.Clamp(currentOccupants + 1, 0, zoneData.maxCapacity);
+        return isPowerOn && GetOccupiedCount() == 0;
     }
 
-    public void RemoveOccupant()
+    // สลับเปิด-ปิดไฟและแอร์ของโซน (เรียกใช้เมื่อผู้เล่นคลิกสวิตช์)
+    public void TogglePower()
     {
-        if (zoneData == null) return;
-        currentOccupants = Mathf.Clamp(currentOccupants - 1, 0, zoneData.maxCapacity);
+        SetPower(!isPowerOn);
     }
 
-    // 4. สุ่มตำแหน่งที่นั่งในโซนให้ NPC เดินไปหา
-    public Vector3 GetSeatPosition()
+    public void SetPower(bool state)
     {
-        if (seatPoints != null && seatPoints.Length > 0)
+        isPowerOn = state;
+        UpdateVisuals();
+        GameEvents.OnPowerLoadChanged?.Invoke(GetCurrentPowerLoad());
+    }
+
+    private void UpdateVisuals()
+    {
+        if (zoneLightsOrEffects == null) return;
+        foreach (GameObject obj in zoneLightsOrEffects)
         {
-            Transform randomSeat = seatPoints[Random.Range(0, seatPoints.Length)];
-            if (randomSeat != null) return randomSeat.position;
+            if (obj != null) obj.SetActive(isPowerOn);
         }
-
-        return transform.position;
     }
 
-    private void UpdateZoneVisual()
+    // --- ส่วนจัดการเก้าอี้และที่นั่ง (Seat Reservation) ---
+
+    // นับจำนวนนักศึกษาที่กำลังใช้งานอยู่ในโซนนี้
+    public int GetOccupiedCount()
     {
-        if (floorHighlightRenderer != null)
+        if (seatOccupants == null) return 0;
+        int count = 0;
+        for (int i = 0; i < seatOccupants.Length; i++)
         {
-            floorHighlightRenderer.material.color = isZonePoweredOn
-                ? new Color(0.4f, 0.9f, 0.5f)  // สีเขียวอ่อน = เปิดระบบไฟ/แอร์
-                : new Color(0.5f, 0.5f, 0.5f); // สีเทา = ปิดระบบไฟ/แอร์
+            if (seatOccupants[i] != null) count++;
+        }
+        return count;
+    }
+
+    // เช็กว่ายังมีเก้าอี้ว่างเหลือไหม
+    public bool HasAvailableSeat()
+    {
+        return GetOccupiedCount() < (seatPoints != null ? seatPoints.Length : 0);
+    }
+
+    // จองเก้าอี้ว่าง 1 ตัวให้นักศึกษา (ถ้าเต็มคืนค่า null)
+    public Transform TryReserveSeat(StudentAI student)
+    {
+        if (seatOccupants == null) return null;
+
+        for (int i = 0; i < seatOccupants.Length; i++)
+        {
+            if (seatOccupants[i] == null)
+            {
+                seatOccupants[i] = student;
+                return seatPoints[i];
+            }
+        }
+        return null;
+    }
+
+    // คืนเก้าอี้ให้ว่างเมื่อนักศึกษาลุกออก หรือถูกย้ายไปโซนอื่น
+    public void ReleaseSeat(StudentAI student)
+    {
+        if (seatOccupants == null) return;
+
+        for (int i = 0; i < seatOccupants.Length; i++)
+        {
+            if (seatOccupants[i] == student)
+            {
+                seatOccupants[i] = null;
+                break;
+            }
         }
     }
 }
