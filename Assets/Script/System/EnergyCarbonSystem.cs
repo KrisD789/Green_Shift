@@ -10,6 +10,10 @@ public class EnergyCarbonSystem : MonoBehaviour
     [SerializeField] private float solarBuffer = 0f;
     [SerializeField] private float blackoutGracePeriod = 3f;
 
+    [Header("เกณฑ์ปล่อยคาร์บอนจากการใช้ไฟ")] // [เพิ่มใหม่]
+    [SerializeField] private float carbonPowerThreshold = 50f; // เกิน 50 kW เริ่มปล่อยคาร์บอน
+    [SerializeField] private float carbonPerSecond = 1.5f;     // อัตราเพิ่มคาร์บอนต่อวินาที
+
     private float rawPowerLoad = 0f;
     private float overloadTimer = 0f;
 
@@ -35,6 +39,12 @@ public class EnergyCarbonSystem : MonoBehaviour
 
     private void Update()
     {
+        // [เพิ่มใหม่] 1. ถ้าใช้ไฟสุทธิเกิน 50 kW ให้ค่อยๆ เพิ่มคาร์บอนสะสมทุกวินาที
+        if (powerLoadData.Value > carbonPowerThreshold)
+        {
+            AdjustCarbon(carbonPerSecond * Time.deltaTime);
+        }
+
         // เช็กเงื่อนไขไฟเกิน 100 kW นับถอยหลัง 3 วินาทีก่อนไฟดับ (Blackout)
         if (powerLoadData.Value > powerLoadData.MaxValue)
         {
