@@ -4,8 +4,8 @@ public class ZoneController : MonoBehaviour
 {
     [Header("ข้อมูลพื้นฐานของโซน")]
     public string zoneName = "Reading Zone";
-    public float basePowerLoad = 16f;        // ค่าไฟพื้นฐานของโซน (kW) ตามตารางที่ 2
-    public bool isPowerOn = true;            // สถานะเปิด-ปิดไฟและแอร์ของโซน
+    public float basePowerLoad = 16f;        // ค่าไฟพื้นฐานของโซน (kW)
+    public bool IsPoweredOn = false;         // สถานะเปิด-ปิดไฟและแอร์ของโซน (ตั้งเริ่มต้นเป็นปิดไว้ก่อน)
 
     [Header("จุดที่นั่งในโซน (Seat Points)")]
     public Transform[] seatPoints;
@@ -14,6 +14,9 @@ public class ZoneController : MonoBehaviour
     [Header("วัตถุแสดงผลในฉาก (ไม่ใส่ก็ได้)")]
     [SerializeField] private GameObject[] zoneLightsOrEffects; // ไฟหรือเอฟเฟกต์แอร์ในโซน
 
+    [Header("การแสดงผลพื้นโซน")]
+    [SerializeField] private Renderer floorHighlightRenderer;
+
     private void Awake()
     {
         if (seatPoints != null)
@@ -21,33 +24,37 @@ public class ZoneController : MonoBehaviour
             seatOccupants = new StudentAI[seatPoints.Length];
         }
         UpdateVisuals();
+        UpdateZoneVisual();
     }
 
     // --- ส่วนจัดการพลังงานไฟฟ้าของโซน ---
 
-    // คืนค่าพลังงานที่ใช้จริง ณ ปัจจุบัน (ถ้าปิดไฟจะเป็น 0 kW)
     public float GetCurrentPowerLoad()
     {
-        return isPowerOn ? basePowerLoad : 0f;
+        return IsPoweredOn ? basePowerLoad : 0f;
     }
 
-    // เช็กว่ากำลังเปิดไฟ/แอร์ทิ้งไว้ในขณะที่ไม่มีนักศึกษานั่งเลยหรือไม่
     public bool IsWastingEnergy()
     {
-        return isPowerOn && GetOccupiedCount() == 0;
+        return IsPoweredOn && GetOccupiedCount() == 0;
     }
 
-    // สลับเปิด-ปิดไฟและแอร์ของโซน (เรียกใช้เมื่อผู้เล่นคลิกสวิตช์)
-    public void TogglePower()
+    public void ToggleZonePower()
     {
-        SetPower(!isPowerOn);
+        SetPower(!IsPoweredOn);
     }
 
     public void SetPower(bool state)
     {
-        isPowerOn = state;
+        if (IsPoweredOn == state) return; // ป้องกันการส่งค่าไฟซ้ำหากสถานะเหมือนเดิม
+
+        IsPoweredOn = state;
         UpdateVisuals();
-        GameEvents.OnPowerLoadChanged?.Invoke(GetCurrentPowerLoad());
+        UpdateZoneVisual();
+
+        // ส่งส่วนต่างพลังงาน (+kW ตอนเปิด, -kW ตอนปิด) ให้ระบบพลังงานคำนวณ
+        float deltaKW = IsPoweredOn ? basePowerLoad : -basePowerLoad;
+        GameEvents.OnPowerLoadChanged?.Invoke(deltaKW);
     }
 
     private void UpdateVisuals()
@@ -55,13 +62,12 @@ public class ZoneController : MonoBehaviour
         if (zoneLightsOrEffects == null) return;
         foreach (GameObject obj in zoneLightsOrEffects)
         {
-            if (obj != null) obj.SetActive(isPowerOn);
+            if (obj != null) obj.SetActive(IsPoweredOn);
         }
     }
 
     // --- ส่วนจัดการเก้าอี้และที่นั่ง (Seat Reservation) ---
 
-    // นับจำนวนนักศึกษาที่กำลังใช้งานอยู่ในโซนนี้
     public int GetOccupiedCount()
     {
         if (seatOccupants == null) return 0;
@@ -73,13 +79,11 @@ public class ZoneController : MonoBehaviour
         return count;
     }
 
-    // เช็กว่ายังมีเก้าอี้ว่างเหลือไหม
     public bool HasAvailableSeat()
     {
         return GetOccupiedCount() < (seatPoints != null ? seatPoints.Length : 0);
     }
 
-    // จองเก้าอี้ว่าง 1 ตัวให้นักศึกษา (ถ้าเต็มคืนค่า null)
     public Transform TryReserveSeat(StudentAI student)
     {
         if (seatOccupants == null) return null;
@@ -95,7 +99,6 @@ public class ZoneController : MonoBehaviour
         return null;
     }
 
-    // คืนเก้าอี้ให้ว่างเมื่อนักศึกษาลุกออก หรือถูกย้ายไปโซนอื่น
     public void ReleaseSeat(StudentAI student)
     {
         if (seatOccupants == null) return;
@@ -107,6 +110,29 @@ public class ZoneController : MonoBehaviour
                 seatOccupants[i] = null;
                 break;
             }
+        }
+    }
+
+    private void UpdateZoneVisual()
+    {
+        if (floorHighlightRenderer == null) return;
+
+        floorHighlightRenderer.material.color = IsPoweredOn
+            ? new Color(0.4f, 0.9f, 0.5f)  // สีเขียวอ่อน = เปิดระบบไฟ/แอร์
+            : new Color(0.5f, 0.5f, 0.5f); // สีเทา = ปิดระบบไฟ/แอร์
+    }
+
+    public void SetHighlight(bool isHighlighted)
+    {
+        if (floorHighlightRenderer == null) return;
+
+        if (isHighlighted)
+        {
+            floorHighlightRenderer.material.color = new Color(1f, 0.92f, 0.3f); // สีเหลืองสว่าง
+        }
+        else
+        {
+            UpdateZoneVisual();
         }
     }
 }
