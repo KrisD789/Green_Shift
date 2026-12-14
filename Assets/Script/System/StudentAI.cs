@@ -1,49 +1,50 @@
+using System;
 using UnityEngine;
 using UnityEngine.AI;
 
-// เหลือแค่ 3 สถานะพื้นฐานเพื่อทดสอบระบบเดินและหาที่นั่งให้แม่นยำก่อน
+// 5 สถานะหลักของวงจรการเล่นแบบรอจัดโซน
 public enum StudentState
 {
-    WalkingToSeat,  // กำลังเดินไปที่เก้าอี้
-    Studying,       // กำลังนั่งใช้งานในโซน
-    Exiting         // ลุกออกจากเก้าอี้และเดินกลับทางออก
+    WalkingToWaiting,     // กำลังเดินจากประตูไปที่จุดรอในโซนพัก
+    WaitingForAssignment, // ยืนรอในโซนพัก รอผู้เล่นลากไปใส่โซนที่นั่ง
+    WalkingToSeat,        // ผู้เล่นลากลงโซนแล้ว กำลังเดินไปที่เก้าอี้
+    Studying,             // กำลังนั่งใช้งานในโซน
+    Exiting               // ลุกออกจากเก้าอี้ (หรือรอนานเกินไป) และเดินกลับทางออก
 }
 
 [RequireComponent(typeof(NavMeshAgent))]
 public class StudentAI : MonoBehaviour
 {
-    [Header("สถานะปัจจุบัน (ดูใน Inspector ตอนรันได้)")]
+    [Header("สถานะปัจจุบัน")]
     public StudentState currentState;
 
-    [Header("ตั้งค่าเวลาใช้งาน")]
-    [SerializeField] private float studyDuration = 20f; // ระยะเวลานั่งอ่านหนังสือ (วินาที)
+    [Header("ตั้งค่าเวลา (วินาที)")]
+    [SerializeField] private float maxWaitTime = 30f;   // ยืนรอในโซนพักได้นานสุดกี่วินาทีก่อนหงุดหงิด
+    [SerializeField] private float studyDuration = 20f; // ระยะเวลานั่งอ่านหนังสือเมื่อได้โซนแล้ว
 
     private NavMeshAgent agent;
     private Transform exitPoint;
     private ZoneController currentZone;
     private Transform assignedSeat;
+
     private float stateTimer = 0f;
+    private Action onReleaseWaitingSpot; // แจ้งคืนจุดยืนรอให้ Spawner เมื่อออกจากโซนพัก
 
     private void Awake()
     {
         agent = GetComponent<NavMeshAgent>();
     }
 
-    // เริ่มทำงานเมื่อ Spawner สร้างตัวละครเข้ามา
-    public void Initialize(ZoneController[] zones, Transform exitLocation)
+    // เริ่มทำงานเมื่อ Spawner สร้างตัวละครเข้ามา (เดินไปจุดรอในโซนพักก่อน)
+    public void Initialize(Transform waitingSpot, Transform exitLocation, Action releaseWaitingCallback)
     {
         exitPoint = exitLocation;
+        onReleaseWaitingSpot = releaseWaitingCallback;
 
-        // ค้นหาโซนที่ยังมีเก้าอี้ว่าง
-        ZoneController chosenZone = PickAvailableZone(zones);
-        if (chosenZone != null)
+        ChangeState(StudentState.WalkingToWaiting);
+        if (waitingSpot != null)
         {
-            AssignToZone(chosenZone);
-        }
-        else
-        {
-            // ถ้าเก้าอี้เต็มทุกโซน ให้เดินกลับออกทันที
-            LeaveZoneAndExit();
+            agent.SetDestination(waitingSpot.position);
         }
     }
 
@@ -51,8 +52,27 @@ public class StudentAI : MonoBehaviour
     {
         switch (currentState)
         {
+            case StudentState.WalkingToWaiting:
+                // เดินถึงจุดพักแล้ว ให้เปลี่ยนเป็นสถานะยืนรอผู้เล่นลาก
+                if (!agent.pathPending && agent.remainingDistance <= 0.35f)
+                {
+                    ChangeState(StudentState.WaitingForAssignment);
+                }
+                break;
+
+            case StudentState.WaitingForAssignment:
+                // นับเวลารอ ถ้ารอนานเกิน maxWaitTime จะหงุดหงิดและเดินกลับ
+                stateTimer += Time.deltaTime;
+                if (stateTimer >= maxWaitTime)
+                {
+                    FreeWaitingSpot();
+                    GameEvents.OnSatisfactionChanged?.Invoke(-10f);
+                    LeaveZoneAndExit();
+                }
+                break;
+
             case StudentState.WalkingToSeat:
-                // เมื่อเดินถึงจุดเก้าอี้ ให้ขยับตัวให้ตรงจุดและหันหน้าเข้าโต๊ะ
+                // เดินถึงจุดเก้าอี้แล้ว ให้ขยับตัวตรงจุดและหันหน้าเข้าโต๊ะ
                 if (!agent.pathPending && agent.remainingDistance <= 0.35f)
                 {
                     if (assignedSeat != null)
@@ -65,7 +85,7 @@ public class StudentAI : MonoBehaviour
                 break;
 
             case StudentState.Studying:
-                // นับเวลาใช้งานจนครบ แล้วลุกออกจากโซน
+                // นั่งใช้งานจนครบเวลา แล้วลุกออกจากห้องสมุด
                 stateTimer += Time.deltaTime;
                 if (stateTimer >= studyDuration)
                 {
@@ -83,19 +103,23 @@ public class StudentAI : MonoBehaviour
         }
     }
 
-    // จองเก้าอี้ในโซนเป้าหมาย (ใช้ทั้งตอนเดินเข้าเอง และตอนผู้เล่นลากย้ายโซน)
+    // ฟังก์ชันนี้จะถูกเรียกเมื่อผู้เล่น "ลากนักศึกษาไปวางในโซน"
     public bool AssignToZone(ZoneController targetZone)
     {
-        if (targetZone == null) return false;
+        if (targetZone == null || currentState == StudentState.Exiting) return false;
 
-        // ขอจองเก้าอี้ว่างจาก ZoneController
+        // ขอจองเก้าอี้ว่างในโซนเป้าหมาย
         Transform newSeat = targetZone.TryReserveSeat(this);
         if (newSeat == null)
         {
-            return false; // โซนนี้เต็มแล้ว
+            Debug.Log($"โซน {targetZone.name} ที่นั่งเต็มแล้ว!");
+            return false;
         }
 
-        // คืนเก้าอี้ตัวเก่า (กรณีถูกย้ายมาจากโซนอื่น)
+        // คืนจุดยืนรอในโซนพัก (ถ้าย้ายมาจากโซนพัก)
+        FreeWaitingSpot();
+
+        // คืนเก้าอี้ตัวเก่า (กรณีผู้เล่นลากย้ายจากโซนหนึ่งไปอีกโซนเพื่อยุบรวมคน)
         if (currentZone != null)
         {
             currentZone.ReleaseSeat(this);
@@ -109,9 +133,10 @@ public class StudentAI : MonoBehaviour
         return true;
     }
 
-    // คืนเก้าอี้และเดินไปประตูทางออก
     public void LeaveZoneAndExit()
     {
+        FreeWaitingSpot();
+
         if (currentZone != null)
         {
             currentZone.ReleaseSeat(this);
@@ -126,35 +151,18 @@ public class StudentAI : MonoBehaviour
         }
     }
 
+    private void FreeWaitingSpot()
+    {
+        if (onReleaseWaitingSpot != null)
+        {
+            onReleaseWaitingSpot.Invoke();
+            onReleaseWaitingSpot = null; // เรียกคืนสิทธิ์แค่ครั้งเดียว
+        }
+    }
+
     private void ChangeState(StudentState newState)
     {
         currentState = newState;
         stateTimer = 0f;
-    }
-
-    // สุ่มเลือกโซนที่ยังมีเก้าอี้ว่างเหลืออยู่
-    private ZoneController PickAvailableZone(ZoneController[] zones)
-    {
-        if (zones == null || zones.Length == 0) return null;
-
-        // ลองสุ่มหาโซนที่ว่างก่อน
-        for (int i = 0; i < 15; i++)
-        {
-            ZoneController candidate = zones[Random.Range(0, zones.Length)];
-            if (candidate != null && !candidate.gameObject.name.ToLower().Contains("seminar") && candidate.HasAvailableSeat())
-            {
-                return candidate;
-            }
-        }
-
-        // ถ้าสุ่มไม่เจอ ให้ไล่หาโซนแรกที่ว่าง
-        foreach (ZoneController z in zones)
-        {
-            if (z != null && !z.gameObject.name.ToLower().Contains("seminar") && z.HasAvailableSeat())
-            {
-                return z;
-            }
-        }
-        return null;
     }
 }

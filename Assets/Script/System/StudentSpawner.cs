@@ -4,20 +4,23 @@ public class StudentSpawner : MonoBehaviour
 {
     [Header("โมเดลต้นแบบและจุดพิกัด")]
     [SerializeField] private GameObject[] studentPrefabs; // ลาก Prefab นักศึกษาชาย-หญิงมาใส่
-    [SerializeField] private Transform spawnPoint;        // จุดทางเข้า
-    [SerializeField] private Transform exitPoint;         // จุดทางออก
-    [Tooltip("ปล่อยว่างไว้ได้ ระบบจะค้นหา ZoneController ทั้งหมดในฉากให้อัตโนมัติ")]
-    [SerializeField] private ZoneController[] allZones;
+    [SerializeField] private Transform spawnPoint;        // จุดประตูทางเข้า
+    [SerializeField] private Transform exitPoint;         // จุดประตูทางออก
+
+    [Header("จุดยืนรอในโซนพัก (Waiting Spots)")]
+    [Tooltip("สร้าง Empty Object วางเรียงในโซนพัก (เช่น Wait_01 ถึง Wait_04) เพื่อไม่ให้นักศึกษายืนซ้อนกัน")]
+    [SerializeField] private Transform[] waitingPoints;
+    private bool[] waitingSpotOccupied;
 
     [Header("ตั้งค่าการปล่อยตัวละคร")]
-    [SerializeField] private float spawnInterval = 5f;    // ปล่อยทุกๆ กี่วินาที
-    private float timer = 1f;                             // เริ่มเกม 1 วินาทีแรกปล่อยคนแรกทันที
+    [SerializeField] private float spawnInterval = 5f;
+    private float timer = 1f;
 
-    private void Start()
+    private void Awake()
     {
-        if (allZones == null || allZones.Length == 0)
+        if (waitingPoints != null)
         {
-            allZones = FindObjectsByType<ZoneController>(FindObjectsSortMode.None);
+            waitingSpotOccupied = new bool[waitingPoints.Length];
         }
     }
 
@@ -26,12 +29,12 @@ public class StudentSpawner : MonoBehaviour
         timer -= Time.deltaTime;
         if (timer <= 0f)
         {
-            SpawnStudent();
+            TrySpawnStudent();
             timer = spawnInterval;
         }
     }
 
-    private void SpawnStudent()
+    private void TrySpawnStudent()
     {
         if (studentPrefabs == null || studentPrefabs.Length == 0 || spawnPoint == null)
         {
@@ -39,13 +42,44 @@ public class StudentSpawner : MonoBehaviour
             return;
         }
 
+        // หาจุดยืนรอที่ยังว่างอยู่ในโซนพัก
+        int freeSlotIndex = GetFreeWaitingSlot();
+        if (freeSlotIndex == -1)
+        {
+            // ถ้าโซนพักเต็มหมดแล้ว ให้รอจนกว่าผู้เล่นจะลากนักศึกษาไปนั่ง
+            return;
+        }
+
+        // จองจุดยืนรอ
+        waitingSpotOccupied[freeSlotIndex] = true;
+        Transform assignedWaitSpot = waitingPoints[freeSlotIndex];
+
+        // สร้างนักศึกษาและส่งเดินไปที่จุดยืนรอในโซนพัก
         GameObject prefab = studentPrefabs[Random.Range(0, studentPrefabs.Length)];
         GameObject studentObj = Instantiate(prefab, spawnPoint.position, spawnPoint.rotation);
 
         StudentAI ai = studentObj.GetComponent<StudentAI>();
         if (ai != null)
         {
-            ai.Initialize(allZones, exitPoint);
+            int capturedIndex = freeSlotIndex;
+            ai.Initialize(assignedWaitSpot, exitPoint, () =>
+            {
+                // คืนจุดยืนรอให้ว่างเมื่อผู้เล่นลากนักศึกษาไปนั่งโซนอื่นแล้ว
+                if (waitingSpotOccupied != null && capturedIndex < waitingSpotOccupied.Length)
+                {
+                    waitingSpotOccupied[capturedIndex] = false;
+                }
+            });
         }
+    }
+
+    private int GetFreeWaitingSlot()
+    {
+        if (waitingSpotOccupied == null) return -1;
+        for (int i = 0; i < waitingSpotOccupied.Length; i++)
+        {
+            if (!waitingSpotOccupied[i]) return i;
+        }
+        return -1;
     }
 }

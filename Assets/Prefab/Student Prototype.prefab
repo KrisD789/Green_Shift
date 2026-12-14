@@ -14,7 +14,7 @@ GameObject:
   - component: {fileID: 9047595157189680988}
   - component: {fileID: 8390181517963467321}
   - component: {fileID: 3662084904459714792}
-  m_Layer: 0
+  m_Layer: 7
   m_Name: Student Prototype
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -151,4 +151,5 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::StudentAI
   currentState: 0
+  maxWaitTime: 30
   studyDuration: 20
