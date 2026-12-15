@@ -16,6 +16,20 @@ public class TimeSystem : MonoBehaviour
         StartNewDay();
     }
 
+    private void OnEnable()
+    {
+        GameEvents.OnBlackoutTriggered += StopDay;
+        GameEvents.OnCarbonGameOver += StopDay;
+    }
+
+    private void OnDisable()
+    {
+        GameEvents.OnBlackoutTriggered -= StopDay;
+        GameEvents.OnCarbonGameOver -= StopDay;
+    }
+
+    private void StopDay() => isDayRunning = false;
+
     public void StartNewDay()
     {
         currentHour = startHour;

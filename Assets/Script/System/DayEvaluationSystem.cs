@@ -5,10 +5,13 @@ public class DayEvaluationSystem : MonoBehaviour
 {
     [Header("แฟ้มข้อมูลส่วนกลาง (ลากไฟล์ .asset มาใส่)")]
     [SerializeField] private FloatVariable carbonData;
+    [SerializeField] private FloatVariable satisfactionData; // [เพิ่มใหม่]
     [SerializeField] private FloatVariable greenPointsData;
 
-    [Header("เกณฑ์ผ่านด่านประจำวัน")]
+    [Header("เกณฑ์ผ่านด่านประจำวัน (ตอน 20:00 น.)")]
     [SerializeField] private float maxPassingCarbon = 40f;
+    [Tooltip("ความพึงพอใจขั้นต่ำตอนจบวัน (ตั้งเป็น 0 หากต้องการใช้เป็นตัวคูณแต้มอย่างเดียว)")]
+    [SerializeField] private float minPassingSatisfaction = 50f;
     [SerializeField] private float baseGreenPointsReward = 100f;
 
     [Header("เชื่อม UI หน้าสรุปผล (ลากใส่ใน Inspector)")]
@@ -32,25 +35,36 @@ public class DayEvaluationSystem : MonoBehaviour
     private void EvaluateEndOfDay()
     {
         float finalCarbon = carbonData != null ? carbonData.Value : 0f;
+        float finalSatisfaction = satisfactionData != null ? satisfactionData.Value : 100f;
 
-        if (finalCarbon < maxPassingCarbon)
+        bool isCarbonPassed = finalCarbon < maxPassingCarbon;
+        bool isSatisfactionPassed = finalSatisfaction >= minPassingSatisfaction;
+
+        if (isCarbonPassed && isSatisfactionPassed)
         {
-            // ยิ่งคาร์บอนต่ำกว่า 40 มากเท่าไหร่ ยิ่งได้โบนัส Green Points เยอะขึ้น
+            // คำนวณแต้มพื้นฐาน + โบนัสประหยัดคาร์บอน แล้วคูณด้วย % ความพึงพอใจ
             float ecoBonus = (maxPassingCarbon - finalCarbon) * 2f;
-            float totalEarned = baseGreenPointsReward + ecoBonus;
+            float satisfactionMultiplier = Mathf.Clamp01(finalSatisfaction / 100f);
+            float totalEarned = (baseGreenPointsReward + ecoBonus) * satisfactionMultiplier;
 
             if (greenPointsData != null)
             {
                 greenPointsData.Value += totalEarned;
             }
 
-            string report = $"ผ่านภารกิจประจำวัน! คาร์บอนสะสม {finalCarbon:F1} (ต่ำกว่าเกณฑ์ 40)\nได้รับ +{totalEarned:F0} Green Points";
+            string report = $"ผ่านภารกิจประจำวัน!\n" +
+                            $"คาร์บอนสะสม: {finalCarbon:F1} (ต่ำกว่า {maxPassingCarbon:F0}) | ความพึงพอใจ: {finalSatisfaction:F0}%\n" +
+                            $"ได้รับ +{totalEarned:F0} Green Points (ตัวคูณบริการ x{satisfactionMultiplier:F2})";
             Debug.Log(report);
             OnSummaryReady?.Invoke(report);
         }
         else
         {
-            string report = $"ไม่ผ่านเกณฑ์สิ่งแวดล้อม! คาร์บอนสะสม {finalCarbon:F1} (เกินเกณฑ์ 40)\nไม่ได้รับโบนัส Green Points";
+            string failReason = "";
+            if (!isCarbonPassed) failReason += $"- คาร์บอนสะสม {finalCarbon:F1} (เกินเกณฑ์ {maxPassingCarbon:F0})\n";
+            if (!isSatisfactionPassed) failReason += $"- ความพึงพอใจ {finalSatisfaction:F0}% (ต่ำกว่าเกณฑ์ {minPassingSatisfaction:F0}%)\n";
+
+            string report = $"ไม่ผ่านเกณฑ์ประเมินประจำวัน!\n{failReason}ไม่ได้รับโบนัส Green Points";
             Debug.Log(report);
             OnSummaryReady?.Invoke(report);
         }

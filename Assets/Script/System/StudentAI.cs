@@ -165,4 +165,13 @@ public class StudentAI : MonoBehaviour
         currentState = newState;
         stateTimer = 0f;
     }
+
+    // ให้ UI ดึงไปแสดงผลหลอดความอดทน (ไม่ยุ่งกับลอจิกนับเวลา)
+    public bool IsWaitingForAssignment() => currentState == StudentState.WaitingForAssignment;
+
+    public float GetRemainingWaitRatio()
+    {
+        if (maxWaitTime <= 0f) return 0f;
+        return Mathf.Clamp01(1f - (stateTimer / maxWaitTime));
+    }
 }

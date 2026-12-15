@@ -10,49 +10,56 @@ public class EnergyCarbonSystem : MonoBehaviour
     [SerializeField] private float solarBuffer = 0f;
     [SerializeField] private float blackoutGracePeriod = 3f;
 
-    [Header("เกณฑ์ปล่อยคาร์บอนจากการใช้ไฟ")] // [เพิ่มใหม่]
-    [SerializeField] private float carbonPowerThreshold = 50f; // เกิน 50 kW เริ่มปล่อยคาร์บอน
-    [SerializeField] private float carbonPerSecond = 1.5f;     // อัตราเพิ่มคาร์บอนต่อวินาที
+    [Header("เกณฑ์ปล่อยคาร์บอนจากการใช้ไฟ")]
+    [SerializeField] private float carbonPowerThreshold = 50f;
+    [SerializeField] private float carbonPerSecond = 1.5f;
 
     private float rawPowerLoad = 0f;
     private float overloadTimer = 0f;
+    private bool isSystemActive = true; // เพิ่มตัวคุมสถานะเพื่อไม่ให้ยิง Game Over ซ้ำ
 
     private void OnEnable()
     {
         GameEvents.OnPowerLoadChanged += AdjustPowerLoad;
         GameEvents.OnCarbonChanged += AdjustCarbon;
+        GameEvents.OnDayEnded += StopSystem;
     }
 
     private void OnDisable()
     {
         GameEvents.OnPowerLoadChanged -= AdjustPowerLoad;
         GameEvents.OnCarbonChanged -= AdjustCarbon;
+        GameEvents.OnDayEnded -= StopSystem;
     }
 
     private void Start()
     {
-        // เริ่มวันใหม่ รีเซ็ตค่า
-        powerLoadData.ResetValue(14f); // 14 kW คือไฟพื้นฐานพื้นที่ส่วนกลางตามตารางที่ 2
+        isSystemActive = true;
+        powerLoadData.ResetValue(14f);
         rawPowerLoad = 14f;
         carbonData.ResetValue(0f);
     }
 
     private void Update()
     {
-        // [เพิ่มใหม่] 1. ถ้าใช้ไฟสุทธิเกิน 50 kW ให้ค่อยๆ เพิ่มคาร์บอนสะสมทุกวินาที
+        if (!isSystemActive) return;
+
+        // 1. ใช้ไฟสุทธิเกิน 50 kW ค่อยๆ เพิ่มคาร์บอน
         if (powerLoadData.Value > carbonPowerThreshold)
         {
             AdjustCarbon(carbonPerSecond * Time.deltaTime);
+            if (!isSystemActive) return; // ถ้าคาร์บอนเพิ่งเต็มให้หยุดทันที
         }
 
-        // เช็กเงื่อนไขไฟเกิน 100 kW นับถอยหลัง 3 วินาทีก่อนไฟดับ (Blackout)
+        // 2. เช็กไฟเกิน 100 kW นาน 3 วินาที -> ไฟดับ (ยิงครั้งเดียวแล้วหยุด)
         if (powerLoadData.Value > powerLoadData.MaxValue)
         {
             overloadTimer += Time.deltaTime;
             if (overloadTimer >= blackoutGracePeriod)
             {
-                GameEvents.OnBlackoutTriggered?.Invoke();
+                isSystemActive = false;
                 overloadTimer = 0f;
+                GameEvents.OnBlackoutTriggered?.Invoke();
             }
         }
         else
@@ -63,18 +70,25 @@ public class EnergyCarbonSystem : MonoBehaviour
 
     private void AdjustPowerLoad(float deltaKW)
     {
+        if (!isSystemActive) return;
         rawPowerLoad += deltaKW;
-        // สมการตามเอกสาร: Net Power Load = โหลดรวม - Solar Buffer (ไม่ต่ำกว่า 0)
         powerLoadData.Value = Mathf.Max(0f, rawPowerLoad - solarBuffer);
     }
 
     private void AdjustCarbon(float deltaCarbon)
     {
+        if (!isSystemActive) return;
         carbonData.Value = Mathf.Clamp(carbonData.Value + deltaCarbon, 0f, carbonData.MaxValue);
 
         if (carbonData.Value >= carbonData.MaxValue)
         {
+            isSystemActive = false;
             GameEvents.OnCarbonGameOver?.Invoke();
         }
+    }
+
+    private void StopSystem()
+    {
+        isSystemActive = false;
     }
 }

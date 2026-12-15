@@ -17,6 +17,7 @@ public class StudentDragger : MonoBehaviour
     private Camera mainCam;
     private StudentAI draggedStudent;
     private NavMeshAgent draggedAgent;
+    private ZoneController hoveredZone;
 
     private Vector3 originalPosition;
     private Quaternion originalRotation;
@@ -29,6 +30,8 @@ public class StudentDragger : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f) return;
+
         if (mainCam == null || Mouse.current == null) return;
 
         Vector2 mouseScreenPos = Mouse.current.position.ReadValue();
@@ -38,10 +41,11 @@ public class StudentDragger : MonoBehaviour
         {
             TryPickUpStudent(mouseScreenPos);
         }
-        // 2. กดค้างและลากเมาส์ -> ขยับตัวนักศึกษาตามเมาส์
+        // 2. กดค้างและลากเมาส์ -> ขยับตัวนักศึกษาตามเมาส์ + ไฮไลต์โซนด้านล่าง
         else if (Mouse.current.leftButton.isPressed && draggedStudent != null)
         {
             DragStudent(mouseScreenPos);
+            UpdateZoneHover(mouseScreenPos);
         }
         // 3. ปล่อยคลิกซ้าย (หรือหลุดโฟกัสขณะลาก) -> วางนักศึกษาลงโซนเป้าหมาย
         else if ((Mouse.current.leftButton.wasReleasedThisFrame || !Mouse.current.leftButton.isPressed) && draggedStudent != null)
@@ -96,8 +100,42 @@ public class StudentDragger : MonoBehaviour
         }
     }
 
+    private void UpdateZoneHover(Vector2 screenPos)
+    {
+        Ray ray = mainCam.ScreenPointToRay(screenPos);
+        ZoneController targetZone = null;
+
+        if (Physics.Raycast(ray, out RaycastHit hit, 100f, zoneLayer))
+        {
+            targetZone = hit.collider.GetComponentInParent<ZoneController>();
+        }
+
+        // เปลี่ยนสีพื้นเฉพาะตอนย้ายเมาส์เข้า-ออกหรือข้ามโซน
+        if (targetZone != hoveredZone)
+        {
+            if (hoveredZone != null)
+            {
+                hoveredZone.SetDragHoverState(false);
+            }
+
+            hoveredZone = targetZone;
+
+            if (hoveredZone != null)
+            {
+                hoveredZone.SetDragHoverState(true);
+            }
+        }
+    }
+
     private void DropStudent(Vector2 screenPos)
     {
+        // คืนสีพื้นโซนที่กำลังชี้อยู่ให้กลับเป็นปกติ
+        if (hoveredZone != null)
+        {
+            hoveredZone.SetDragHoverState(false);
+            hoveredZone = null;
+        }
+
         // คืนตัวละครกลับจุดยืนเดิมบน NavMesh ก่อนสั่งเดินไปที่นั่งใหม่ (ป้องกันบั๊กตกขอบ NavMesh)
         draggedStudent.transform.position = originalPosition;
         draggedStudent.transform.rotation = originalRotation;

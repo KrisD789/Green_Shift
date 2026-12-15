@@ -38,6 +38,8 @@ public class ZoneContextMenu : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale == 0f) return;
+
         if (mainCam == null || Mouse.current == null) return;
 
         Vector2 mousePos = Mouse.current.position.ReadValue();
