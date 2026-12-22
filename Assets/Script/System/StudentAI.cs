@@ -2,44 +2,61 @@ using System;
 using UnityEngine;
 using UnityEngine.AI;
 
-// 5 สถานะหลักของวงจรการเล่นแบบรอจัดโซน
 public enum StudentState
 {
-    WalkingToWaiting,     // กำลังเดินจากประตูไปที่จุดรอในโซนพัก
-    WaitingForAssignment, // ยืนรอในโซนพัก รอผู้เล่นลากไปใส่โซนที่นั่ง
-    WalkingToSeat,        // ผู้เล่นลากลงโซนแล้ว กำลังเดินไปที่เก้าอี้
-    Studying,             // กำลังนั่งใช้งานในโซน
-    Exiting               // ลุกออกจากเก้าอี้ (หรือรอนานเกินไป) และเดินกลับทางออก
+    WalkingToWaiting,
+    WaitingForAssignment,
+    WalkingToSeat,
+    Studying,
+    Exiting
 }
 
 [RequireComponent(typeof(NavMeshAgent))]
 public class StudentAI : MonoBehaviour
 {
+    [Header("ประเภทนักศึกษา (ลากไฟล์ .asset มาใส่)")]
+    [SerializeField] private StudentArchetypeData archetype;
+
     [Header("สถานะปัจจุบัน")]
     public StudentState currentState;
 
-    [Header("ตั้งค่าเวลา (วินาที)")]
-    [SerializeField] private float maxWaitTime = 30f;   // ยืนรอในโซนพักได้นานสุดกี่วินาทีก่อนหงุดหงิด
-    [SerializeField] private float studyDuration = 20f; // ระยะเวลานั่งอ่านหนังสือเมื่อได้โซนแล้ว
+    [Header("ค่าสำรองกรณีไม่ได้ใส่ไฟล์ Archetype")]
+    [SerializeField] private StudentType fallbackStudentType = StudentType.General;
+    [Min(1)]
+    [SerializeField] private int fallbackSeatsRequired = 1;
+    [SerializeField] private float maxWaitTime = 30f;
+    [SerializeField] private float studyDuration = 20f;
 
     private NavMeshAgent agent;
     private Transform exitPoint;
     private ZoneController currentZone;
     private Transform assignedSeat;
+    private Transform[] assignedSeats;
+    private ZoneFitResult currentZoneFit = ZoneFitResult.Perfect;
 
-    private float stateTimer = 0f;
-    private Action onReleaseWaitingSpot; // แจ้งคืนจุดยืนรอให้ Spawner เมื่อออกจากโซนพัก
+    private float stateTimer = 0f; // ใช้นับเวลารอคิว
+    private float studyTimer = 0f; // แยกเก็บไว้กันหลอดเรียนรีเซ็ตเวลาย้ายโต๊ะ/ย้ายห้อง
+    private Action onReleaseWaitingSpot;
+
+    public StudentArchetypeData Archetype => archetype;
+    public ZoneController CurrentZone => currentZone;
+    public int SeatsRequired => archetype != null ? Mathf.Max(1, archetype.seatsRequired) : Mathf.Max(1, fallbackSeatsRequired);
+
+    private float MaxWaitTime => archetype != null ? archetype.maxWaitTime : maxWaitTime;
+    private float StudyDuration => archetype != null ? archetype.studyDuration : studyDuration;
+    private float SatisfactionOnComplete => archetype != null ? archetype.satisfactionOnComplete : 5f;
+    private float WaitTimeoutPenalty => archetype != null ? archetype.waitTimeoutPenalty : -10f;
 
     private void Awake()
     {
         agent = GetComponent<NavMeshAgent>();
     }
 
-    // เริ่มทำงานเมื่อ Spawner สร้างตัวละครเข้ามา (เดินไปจุดรอในโซนพักก่อน)
     public void Initialize(Transform waitingSpot, Transform exitLocation, Action releaseWaitingCallback)
     {
         exitPoint = exitLocation;
         onReleaseWaitingSpot = releaseWaitingCallback;
+        studyTimer = 0f;
 
         ChangeState(StudentState.WalkingToWaiting);
         if (waitingSpot != null)
@@ -53,7 +70,6 @@ public class StudentAI : MonoBehaviour
         switch (currentState)
         {
             case StudentState.WalkingToWaiting:
-                // เดินถึงจุดพักแล้ว ให้เปลี่ยนเป็นสถานะยืนรอผู้เล่นลาก
                 if (!agent.pathPending && agent.remainingDistance <= 0.35f)
                 {
                     ChangeState(StudentState.WaitingForAssignment);
@@ -61,40 +77,46 @@ public class StudentAI : MonoBehaviour
                 break;
 
             case StudentState.WaitingForAssignment:
-                // นับเวลารอ ถ้ารอนานเกิน maxWaitTime จะหงุดหงิดและเดินกลับ
                 stateTimer += Time.deltaTime;
-                if (stateTimer >= maxWaitTime)
+                if (stateTimer >= MaxWaitTime)
                 {
                     FreeWaitingSpot();
-                    GameEvents.OnSatisfactionChanged?.Invoke(-10f);
+                    GameEvents.OnSatisfactionChanged?.Invoke(-Mathf.Abs(WaitTimeoutPenalty));
                     LeaveZoneAndExit();
                 }
                 break;
 
             case StudentState.WalkingToSeat:
-                // เดินถึงจุดเก้าอี้แล้ว ให้ขยับตัวตรงจุดและหันหน้าเข้าโต๊ะ
                 if (!agent.pathPending && agent.remainingDistance <= 0.35f)
                 {
-                    if (assignedSeat != null)
+                    if (assignedSeats != null && assignedSeats.Length > 0)
                     {
-                        transform.position = new Vector3(assignedSeat.position.x, transform.position.y, assignedSeat.position.z);
-                        transform.rotation = assignedSeat.rotation;
+                        Vector3 anchor = GetSeatAnchorPosition(assignedSeats);
+                        transform.position = new Vector3(anchor.x, transform.position.y, anchor.z);
+                        if (assignedSeat != null) transform.rotation = assignedSeat.rotation;
                     }
                     ChangeState(StudentState.Studying);
+                    OnStartStudying();
                 }
                 break;
 
             case StudentState.Studying:
-                // นั่งใช้งานจนครบเวลา แล้วลุกออกจากห้องสมุด
-                stateTimer += Time.deltaTime;
-                if (stateTimer >= studyDuration)
+                float speedMult = currentZone != null
+                    ? currentZone.GetStudySpeedMultiplier(GetStudentType())
+                    : 1f;
+
+                studyTimer += Time.deltaTime * speedMult;
+                if (studyTimer >= StudyDuration)
                 {
+                    if (SatisfactionOnComplete != 0f)
+                    {
+                        GameEvents.OnSatisfactionChanged?.Invoke(SatisfactionOnComplete);
+                    }
                     LeaveZoneAndExit();
                 }
                 break;
 
             case StudentState.Exiting:
-                // เดินถึงทางออกแล้วลบตัวละครทิ้ง
                 if (!agent.pathPending && agent.remainingDistance <= 0.6f)
                 {
                     Destroy(gameObject);
@@ -103,32 +125,94 @@ public class StudentAI : MonoBehaviour
         }
     }
 
-    // ฟังก์ชันนี้จะถูกเรียกเมื่อผู้เล่น "ลากนักศึกษาไปวางในโซน"
-    public bool AssignToZone(ZoneController targetZone)
+    private void OnStartStudying()
     {
-        if (targetZone == null || currentState == StudentState.Exiting) return false;
-
-        // ขอจองเก้าอี้ว่างในโซนเป้าหมาย
-        Transform newSeat = targetZone.TryReserveSeat(this);
-        if (newSeat == null)
+        if (IsSlowedByNoOutlet())
         {
-            Debug.Log($"โซน {targetZone.name} ที่นั่งเต็มแล้ว!");
+            Debug.Log($"{GetArchetypeName()} ไม่มีปลั๊กไฟในโซน {currentZone.zoneName} -> อ่านช้าลง");
+        }
+    }
+
+    public StudentType GetStudentType()
+    {
+        return archetype != null ? archetype.studentType : fallbackStudentType;
+    }
+
+    public ZoneFitResult EvaluateZoneFit(ZoneType targetZone)
+    {
+        return archetype != null ? archetype.EvaluateZoneFit(targetZone) : ZoneFitResult.Perfect;
+    }
+
+    public string GetArchetypeName()
+    {
+        return archetype != null ? archetype.archetypeName : "นักศึกษาทั่วไป";
+    }
+
+    /// <summary>
+    /// รองรับทั้งการวางครั้งแรก และการลากย้ายข้ามห้อง/ข้ามโต๊ะในห้องเดิม (คงค่า studyTimer เดิมไว้)
+    /// </summary>
+    public bool AssignToZone(ZoneController targetZone, int preferredTableIndex = -1)
+    {
+        if (targetZone == null || currentState == StudentState.Exiting)
+            return false;
+
+        if (targetZone == currentZone && currentZone != null)
+        {
+            int currentTableIdx = currentZone.GetTableIndexOfStudent(this);
+            if (preferredTableIndex >= 0 && preferredTableIndex == currentTableIdx)
+                return false;
+        }
+
+        if (!targetZone.allowAnyStudentType && EvaluateZoneFit(targetZone.zoneType) == ZoneFitResult.Rejected)
+        {
+            Debug.Log($"{GetArchetypeName()} ไม่สามารถนั่งโซน {targetZone.zoneName} ({targetZone.zoneType}) ได้!");
             return false;
         }
 
-        // คืนจุดยืนรอในโซนพัก (ถ้าย้ายมาจากโซนพัก)
-        FreeWaitingSpot();
+        Transform[] newSeats;
+        bool reserved;
+        StudentType myType = GetStudentType();
+        int neededSeats = SeatsRequired;
 
-        // คืนเก้าอี้ตัวเก่า (กรณีผู้เล่นลากย้ายจากโซนหนึ่งไปอีกโซนเพื่อยุบรวมคน)
         if (currentZone != null)
         {
-            currentZone.ReleaseSeat(this);
+            // จองโต๊ะใหม่สำเร็จก่อน ค่อยคืนโต๊ะเก่า
+            reserved = ZoneController.TryMoveStudent(
+                currentZone,
+                this,
+                neededSeats,
+                targetZone,
+                out newSeats,
+                preferredTableIndex,
+                myType
+            );
+        }
+        else
+        {
+            reserved = targetZone.TryReserveSeats(
+                this,
+                neededSeats,
+                out newSeats,
+                preferredTableIndex,
+                -1,
+                myType
+            );
         }
 
-        currentZone = targetZone;
-        assignedSeat = newSeat;
+        if (!reserved || newSeats == null || newSeats.Length == 0)
+        {
+            Debug.Log($"โซน {targetZone.zoneName} ไม่มีโต๊ะว่างพอสำหรับ {neededSeats} ที่นั่งหรือปิดอยู่!");
+            return false;
+        }
 
-        agent.SetDestination(assignedSeat.position);
+        FreeWaitingSpot();
+
+        currentZone = targetZone;
+        assignedSeats = newSeats;
+        assignedSeat = newSeats[0];
+        currentZoneFit = EvaluateZoneFit(targetZone.zoneType);
+
+        agent.SetDestination(GetSeatAnchorPosition(newSeats));
         ChangeState(StudentState.WalkingToSeat);
         return true;
     }
@@ -143,6 +227,7 @@ public class StudentAI : MonoBehaviour
             currentZone = null;
         }
         assignedSeat = null;
+        assignedSeats = null;
 
         ChangeState(StudentState.Exiting);
         if (exitPoint != null)
@@ -151,27 +236,60 @@ public class StudentAI : MonoBehaviour
         }
     }
 
+    private Vector3 GetSeatAnchorPosition(Transform[] seats)
+    {
+        if (seats == null || seats.Length == 0) return transform.position;
+        if (seats.Length == 1 && seats[0] != null) return seats[0].position;
+
+        Vector3 sum = Vector3.zero;
+        int valid = 0;
+        for (int i = 0; i < seats.Length; i++)
+        {
+            if (seats[i] == null) continue;
+            sum += seats[i].position;
+            valid++;
+        }
+        return valid > 0 ? sum / valid : transform.position;
+    }
+
     private void FreeWaitingSpot()
     {
         if (onReleaseWaitingSpot != null)
         {
             onReleaseWaitingSpot.Invoke();
-            onReleaseWaitingSpot = null; // เรียกคืนสิทธิ์แค่ครั้งเดียว
+            onReleaseWaitingSpot = null;
         }
     }
 
     private void ChangeState(StudentState newState)
     {
         currentState = newState;
-        stateTimer = 0f;
+        stateTimer = 0f; // ไม่แตะ studyTimer เพื่อรักษาความคืบหน้าเวลาลากย้ายโต๊ะ
     }
 
-    // ให้ UI ดึงไปแสดงผลหลอดความอดทน (ไม่ยุ่งกับลอจิกนับเวลา)
     public bool IsWaitingForAssignment() => currentState == StudentState.WaitingForAssignment;
 
     public float GetRemainingWaitRatio()
     {
-        if (maxWaitTime <= 0f) return 0f;
-        return Mathf.Clamp01(1f - (stateTimer / maxWaitTime));
+        float waitLimit = MaxWaitTime;
+        if (waitLimit <= 0f) return 0f;
+        return Mathf.Clamp01(1f - (stateTimer / waitLimit));
+    }
+
+    public bool IsStudying() => currentState == StudentState.Studying;
+
+    public bool IsSlowedByNoOutlet()
+    {
+        return currentState == StudentState.Studying
+            && currentZone != null
+            && currentZone.GetStudySpeedMultiplier(GetStudentType()) < 1f;
+    }
+
+    public float GetStudyProgressRatio()
+    {
+        if (currentState != StudentState.Studying) return 0f;
+        float duration = StudyDuration;
+        if (duration <= 0f) return 1f;
+        return Mathf.Clamp01(studyTimer / duration);
     }
 }

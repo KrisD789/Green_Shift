@@ -1,9 +1,10 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class StudentSpawner : MonoBehaviour
 {
     [Header("โมเดลต้นแบบและจุดพิกัด")]
-    [SerializeField] private GameObject[] studentPrefabs; // ลาก Prefab นักศึกษาชาย-หญิงมาใส่
+    [SerializeField] private GameObject[] studentPrefabs; // ลากไฟล์ Prefab จากหน้าต่าง Project เท่านั้น
     [SerializeField] private Transform spawnPoint;        // จุดประตูทางเข้า
     [SerializeField] private Transform exitPoint;         // จุดประตูทางออก
 
@@ -15,6 +16,9 @@ public class StudentSpawner : MonoBehaviour
     [Header("ตั้งค่าการปล่อยตัวละคร")]
     [SerializeField] private float spawnInterval = 5f;
     private float timer = 1f;
+
+    private readonly List<GameObject> validPrefabsBuffer = new List<GameObject>();
+    private bool hasWarnedMissingPrefab;
 
     private void Awake()
     {
@@ -29,8 +33,9 @@ public class StudentSpawner : MonoBehaviour
         timer -= Time.deltaTime;
         if (timer <= 0f)
         {
-            TrySpawnStudent();
+            // รีเซ็ตเวลาก่อนเรียกฟังก์ชัน กัน Error ทำให้รันซ้ำทุกเฟรม
             timer = spawnInterval;
+            TrySpawnStudent();
         }
     }
 
@@ -42,43 +47,67 @@ public class StudentSpawner : MonoBehaviour
             return;
         }
 
+        // คัดเฉพาะ Prefab ที่ยังมีอยู่จริง (กันช่องที่เป็น null หรือถูก Destroy)
+        validPrefabsBuffer.Clear();
+        for (int i = 0; i < studentPrefabs.Length; i++)
+        {
+            if (studentPrefabs[i] != null)
+            {
+                validPrefabsBuffer.Add(studentPrefabs[i]);
+            }
+            else if (!hasWarnedMissingPrefab)
+            {
+                Debug.LogWarning($"StudentSpawner: ช่อง Student Prefabs[{i}] เป็น None หรือถูกทำลายไปแล้ว — ให้ลากไฟล์ Prefab จากหน้าต่าง Project มาใส่ใหม่");
+                hasWarnedMissingPrefab = true;
+            }
+        }
+
+        if (validPrefabsBuffer.Count == 0)
+        {
+            return;
+        }
+
         // หาจุดยืนรอที่ยังว่างอยู่ในโซนพัก
         int freeSlotIndex = GetFreeWaitingSlot();
         if (freeSlotIndex == -1)
         {
-            // ถ้าโซนพักเต็มหมดแล้ว ให้รอจนกว่าผู้เล่นจะลากนักศึกษาไปนั่ง
             return;
         }
 
-        // จองจุดยืนรอ
-        waitingSpotOccupied[freeSlotIndex] = true;
         Transform assignedWaitSpot = waitingPoints[freeSlotIndex];
 
-        // สร้างนักศึกษาและส่งเดินไปที่จุดยืนรอในโซนพัก
-        GameObject prefab = studentPrefabs[Random.Range(0, studentPrefabs.Length)];
+        // สร้างตัวละครให้สำเร็จก่อน ค่อยจองช่องรอคิว
+        GameObject prefab = validPrefabsBuffer[Random.Range(0, validPrefabsBuffer.Count)];
         GameObject studentObj = Instantiate(prefab, spawnPoint.position, spawnPoint.rotation);
 
         StudentAI ai = studentObj.GetComponent<StudentAI>();
-        if (ai != null)
+        if (ai == null)
         {
-            int capturedIndex = freeSlotIndex;
-            ai.Initialize(assignedWaitSpot, exitPoint, () =>
-            {
-                // คืนจุดยืนรอให้ว่างเมื่อผู้เล่นลากนักศึกษาไปนั่งโซนอื่นแล้ว
-                if (waitingSpotOccupied != null && capturedIndex < waitingSpotOccupied.Length)
-                {
-                    waitingSpotOccupied[capturedIndex] = false;
-                }
-            });
+            Debug.LogWarning($"StudentSpawner: Prefab '{prefab.name}' ไม่มีคอมโพเนนต์ StudentAI");
+            Destroy(studentObj);
+            return;
         }
+
+        waitingSpotOccupied[freeSlotIndex] = true;
+        int capturedIndex = freeSlotIndex;
+        ai.Initialize(assignedWaitSpot, exitPoint, () =>
+        {
+            if (waitingSpotOccupied != null && capturedIndex < waitingSpotOccupied.Length)
+            {
+                waitingSpotOccupied[capturedIndex] = false;
+            }
+        });
     }
 
     private int GetFreeWaitingSlot()
     {
-        if (waitingSpotOccupied == null) return -1;
+        if (waitingSpotOccupied == null || waitingPoints == null) return -1;
         for (int i = 0; i < waitingSpotOccupied.Length; i++)
         {
-            if (!waitingSpotOccupied[i]) return i;
+            if (!waitingSpotOccupied[i] && i < waitingPoints.Length && waitingPoints[i] != null)
+            {
+                return i;
+            }
         }
         return -1;
     }
