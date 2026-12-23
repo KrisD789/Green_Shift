@@ -34,9 +34,10 @@ public class StudentAI : MonoBehaviour
     private Transform[] assignedSeats;
     private ZoneFitResult currentZoneFit = ZoneFitResult.Perfect;
 
-    private float stateTimer = 0f; // ใช้นับเวลารอคิว
-    private float studyTimer = 0f; // แยกเก็บไว้กันหลอดเรียนรีเซ็ตเวลาย้ายโต๊ะ/ย้ายห้อง
+    private float stateTimer = 0f;
+    private float studyTimer = 0f;
     private Action onReleaseWaitingSpot;
+    private bool isFrozen = false;
 
     public StudentArchetypeData Archetype => archetype;
     public ZoneController CurrentZone => currentZone;
@@ -52,21 +53,50 @@ public class StudentAI : MonoBehaviour
         agent = GetComponent<NavMeshAgent>();
     }
 
+    private void OnEnable()
+    {
+        GameEvents.OnDayEnded += FreezeForDayEnd;
+        GameEvents.OnBlackoutTriggered += FreezeForDayEnd;
+        GameEvents.OnCarbonGameOver += FreezeForDayEnd;
+        GameEvents.OnSatisfactionGameOver += FreezeForDayEnd;
+    }
+
+    private void OnDisable()
+    {
+        GameEvents.OnDayEnded -= FreezeForDayEnd;
+        GameEvents.OnBlackoutTriggered -= FreezeForDayEnd;
+        GameEvents.OnCarbonGameOver -= FreezeForDayEnd;
+        GameEvents.OnSatisfactionGameOver -= FreezeForDayEnd;
+    }
+
+    private void FreezeForDayEnd()
+    {
+        isFrozen = true;
+        if (agent != null && agent.isOnNavMesh)
+        {
+            agent.isStopped = true;
+        }
+    }
+
     public void Initialize(Transform waitingSpot, Transform exitLocation, Action releaseWaitingCallback)
     {
         exitPoint = exitLocation;
         onReleaseWaitingSpot = releaseWaitingCallback;
         studyTimer = 0f;
+        isFrozen = false;
 
         ChangeState(StudentState.WalkingToWaiting);
-        if (waitingSpot != null)
+        if (waitingSpot != null && agent != null && agent.isOnNavMesh)
         {
+            agent.isStopped = false;
             agent.SetDestination(waitingSpot.position);
         }
     }
 
     private void Update()
     {
+        if (isFrozen) return;
+
         switch (currentState)
         {
             case StudentState.WalkingToWaiting:
@@ -112,6 +142,7 @@ public class StudentAI : MonoBehaviour
                     {
                         GameEvents.OnSatisfactionChanged?.Invoke(SatisfactionOnComplete);
                     }
+                    GameEvents.OnStudentServed?.Invoke(SeatsRequired);
                     LeaveZoneAndExit();
                 }
                 break;
@@ -153,7 +184,7 @@ public class StudentAI : MonoBehaviour
     /// </summary>
     public bool AssignToZone(ZoneController targetZone, int preferredTableIndex = -1)
     {
-        if (targetZone == null || currentState == StudentState.Exiting)
+        if (targetZone == null || currentState == StudentState.Exiting || isFrozen)
             return false;
 
         if (targetZone == currentZone && currentZone != null)
@@ -176,7 +207,6 @@ public class StudentAI : MonoBehaviour
 
         if (currentZone != null)
         {
-            // จองโต๊ะใหม่สำเร็จก่อน ค่อยคืนโต๊ะเก่า
             reserved = ZoneController.TryMoveStudent(
                 currentZone,
                 this,
@@ -201,7 +231,7 @@ public class StudentAI : MonoBehaviour
 
         if (!reserved || newSeats == null || newSeats.Length == 0)
         {
-            Debug.Log($"โซน {targetZone.zoneName} ไม่มีโต๊ะว่างพอสำหรับ {neededSeats} ที่นั่งหรือปิดอยู่!");
+            Debug.Log($"โซน {targetZone.zoneName} ไม่มีโต๊ะว่างพอสำหรับ {neededSeats} คนหรือปิดอยู่!");
             return false;
         }
 
@@ -230,7 +260,7 @@ public class StudentAI : MonoBehaviour
         assignedSeats = null;
 
         ChangeState(StudentState.Exiting);
-        if (exitPoint != null)
+        if (exitPoint != null && agent != null && agent.isOnNavMesh)
         {
             agent.SetDestination(exitPoint.position);
         }
@@ -264,7 +294,7 @@ public class StudentAI : MonoBehaviour
     private void ChangeState(StudentState newState)
     {
         currentState = newState;
-        stateTimer = 0f; // ไม่แตะ studyTimer เพื่อรักษาความคืบหน้าเวลาลากย้ายโต๊ะ
+        stateTimer = 0f;
     }
 
     public bool IsWaitingForAssignment() => currentState == StudentState.WaitingForAssignment;

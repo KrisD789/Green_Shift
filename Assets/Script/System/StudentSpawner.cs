@@ -4,7 +4,7 @@ using UnityEngine;
 public class StudentSpawner : MonoBehaviour
 {
     [Header("โมเดลต้นแบบและจุดพิกัด")]
-    [SerializeField] private GameObject[] studentPrefabs; // ลากไฟล์ Prefab จากหน้าต่าง Project เท่านั้น
+    [SerializeField] private GameObject[] studentPrefabs; // ค่าเริ่มต้นหากวันนั้นไม่ได้ระบุชุด Prefab เอง
     [SerializeField] private Transform spawnPoint;        // จุดประตูทางเข้า
     [SerializeField] private Transform exitPoint;         // จุดประตูทางออก
 
@@ -15,9 +15,17 @@ public class StudentSpawner : MonoBehaviour
 
     [Header("ตั้งค่าการปล่อยตัวละคร")]
     [SerializeField] private float spawnInterval = 5f;
+    [Tooltip("ปิดไว้เมื่อใช้คู่กับ DayCycleManager (เปิดเฉพาะฉากเทสที่ไม่มีตัวคุมวัน)")]
+    [SerializeField] private bool autoStartSpawning = false;
+
+    private GameObject[] activePrefabs;
+    private float activeSpawnInterval;
     private float timer = 1f;
+    private bool isSpawning;
+    private int spawnGeneration;
 
     private readonly List<GameObject> validPrefabsBuffer = new List<GameObject>();
+    private readonly List<GameObject> activeStudents = new List<GameObject>();
     private bool hasWarnedMissingPrefab;
 
     private void Awake()
@@ -26,57 +34,104 @@ public class StudentSpawner : MonoBehaviour
         {
             waitingSpotOccupied = new bool[waitingPoints.Length];
         }
+
+        activePrefabs = studentPrefabs;
+        activeSpawnInterval = spawnInterval;
+        isSpawning = autoStartSpawning;
     }
 
     private void Update()
     {
+        if (!isSpawning) return;
+
         timer -= Time.deltaTime;
         if (timer <= 0f)
         {
-            // รีเซ็ตเวลาก่อนเรียกฟังก์ชัน กัน Error ทำให้รันซ้ำทุกเฟรม
-            timer = spawnInterval;
+            timer = Mathf.Max(0.5f, activeSpawnInterval);
             TrySpawnStudent();
         }
     }
 
+    // เรียกจาก DayCycleManager ตอนเริ่มวันใหม่
+    public void BeginDay(GameObject[] dayPrefabs, float daySpawnInterval, float firstSpawnDelay = 1f)
+    {
+        activePrefabs = (dayPrefabs != null && dayPrefabs.Length > 0) ? dayPrefabs : studentPrefabs;
+        activeSpawnInterval = Mathf.Max(0.5f, daySpawnInterval);
+        timer = Mathf.Max(0f, firstSpawnDelay);
+        hasWarnedMissingPrefab = false;
+        isSpawning = true;
+    }
+
+    // เรียกเมื่อจบวัน / แพ้ / ชนะ
+    public void StopSpawning()
+    {
+        isSpawning = false;
+    }
+
+    // ล้างนักศึกษาที่ค้างและคืนช่องรอคิวทั้งหมดก่อนเริ่มวันใหม่
+    public void ResetForNewDay()
+    {
+        isSpawning = false;
+        spawnGeneration++;
+
+        for (int i = 0; i < activeStudents.Count; i++)
+        {
+            if (activeStudents[i] != null)
+            {
+                // ปิด Active ก่อน Destroy กัน Update/Noise Tick รันต่อในเฟรมเดียวกัน
+                activeStudents[i].SetActive(false);
+                Destroy(activeStudents[i]);
+            }
+        }
+        activeStudents.Clear();
+
+        if (waitingSpotOccupied != null)
+        {
+            for (int i = 0; i < waitingSpotOccupied.Length; i++)
+            {
+                waitingSpotOccupied[i] = false;
+            }
+        }
+
+        activePrefabs = studentPrefabs;
+        activeSpawnInterval = spawnInterval;
+        hasWarnedMissingPrefab = false;
+    }
+
     private void TrySpawnStudent()
     {
-        if (studentPrefabs == null || studentPrefabs.Length == 0 || spawnPoint == null)
+        activeStudents.RemoveAll(s => s == null);
+
+        GameObject[] pool = (activePrefabs != null && activePrefabs.Length > 0)
+            ? activePrefabs
+            : studentPrefabs;
+
+        if (pool == null || pool.Length == 0 || spawnPoint == null)
         {
             Debug.LogWarning("ยังไม่ได้ใส่ Student Prefabs หรือ Spawn Point ใน StudentSpawner!");
             return;
         }
 
-        // คัดเฉพาะ Prefab ที่ยังมีอยู่จริง (กันช่องที่เป็น null หรือถูก Destroy)
         validPrefabsBuffer.Clear();
-        for (int i = 0; i < studentPrefabs.Length; i++)
+        for (int i = 0; i < pool.Length; i++)
         {
-            if (studentPrefabs[i] != null)
+            if (pool[i] != null)
             {
-                validPrefabsBuffer.Add(studentPrefabs[i]);
+                validPrefabsBuffer.Add(pool[i]);
             }
             else if (!hasWarnedMissingPrefab)
             {
-                Debug.LogWarning($"StudentSpawner: ช่อง Student Prefabs[{i}] เป็น None หรือถูกทำลายไปแล้ว — ให้ลากไฟล์ Prefab จากหน้าต่าง Project มาใส่ใหม่");
+                Debug.LogWarning($"StudentSpawner: ช่อง Prefabs[{i}] เป็น None หรือถูกทำลายไปแล้ว");
                 hasWarnedMissingPrefab = true;
             }
         }
 
-        if (validPrefabsBuffer.Count == 0)
-        {
-            return;
-        }
+        if (validPrefabsBuffer.Count == 0) return;
 
-        // หาจุดยืนรอที่ยังว่างอยู่ในโซนพัก
         int freeSlotIndex = GetFreeWaitingSlot();
-        if (freeSlotIndex == -1)
-        {
-            return;
-        }
+        if (freeSlotIndex == -1) return;
 
         Transform assignedWaitSpot = waitingPoints[freeSlotIndex];
-
-        // สร้างตัวละครให้สำเร็จก่อน ค่อยจองช่องรอคิว
         GameObject prefab = validPrefabsBuffer[Random.Range(0, validPrefabsBuffer.Count)];
         GameObject studentObj = Instantiate(prefab, spawnPoint.position, spawnPoint.rotation);
 
@@ -88,10 +143,14 @@ public class StudentSpawner : MonoBehaviour
             return;
         }
 
+        activeStudents.Add(studentObj);
         waitingSpotOccupied[freeSlotIndex] = true;
+
         int capturedIndex = freeSlotIndex;
+        int capturedGen = spawnGeneration;
         ai.Initialize(assignedWaitSpot, exitPoint, () =>
         {
+            if (capturedGen != spawnGeneration) return;
             if (waitingSpotOccupied != null && capturedIndex < waitingSpotOccupied.Length)
             {
                 waitingSpotOccupied[capturedIndex] = false;

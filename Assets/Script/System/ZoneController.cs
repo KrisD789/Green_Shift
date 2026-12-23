@@ -54,6 +54,7 @@ public class ZoneController : MonoBehaviour
     [SerializeField] private Renderer floorHighlightRenderer;
 
     private float noisePenaltyTimer = 0f;
+    private bool isDayActive = true;
 
     public bool HasNoiseConflict => hasNoiseConflict;
     public IReadOnlyList<TableSlot> Tables => tables;
@@ -65,9 +66,31 @@ public class ZoneController : MonoBehaviour
         UpdateZoneVisual();
     }
 
+    private void OnEnable()
+    {
+        GameEvents.OnDayEnded += HandleDayFrozen;
+        GameEvents.OnBlackoutTriggered += HandleDayFrozen;
+        GameEvents.OnCarbonGameOver += HandleDayFrozen;
+        GameEvents.OnSatisfactionGameOver += HandleDayFrozen;
+    }
+
+    private void OnDisable()
+    {
+        GameEvents.OnDayEnded -= HandleDayFrozen;
+        GameEvents.OnBlackoutTriggered -= HandleDayFrozen;
+        GameEvents.OnCarbonGameOver -= HandleDayFrozen;
+        GameEvents.OnSatisfactionGameOver -= HandleDayFrozen;
+    }
+
+    private void HandleDayFrozen()
+    {
+        isDayActive = false;
+        noisePenaltyTimer = 0f;
+    }
+
     private void Update()
     {
-        if (!enableNoisePenaltyTick || !hasNoiseConflict || !IsPoweredOn)
+        if (!isDayActive || !enableNoisePenaltyTick || !hasNoiseConflict || !IsPoweredOn)
         {
             noisePenaltyTimer = 0f;
             return;
@@ -80,6 +103,38 @@ public class ZoneController : MonoBehaviour
             noisePenaltyTimer -= interval;
             GameEvents.OnSatisfactionChanged?.Invoke(-Mathf.Abs(noisePenaltyAmount));
         }
+    }
+
+    /// <summary>
+    /// เรียกตอนเช้าวันใหม่: ล้างที่นั่ง ปิดไฟ และรีเซ็ตเสียงดังโดยไม่หักคะแนนไล่นักศึกษาออก
+    /// </summary>
+    public void ResetZoneForNewDay(bool notifyPowerLoad = true)
+    {
+        if (seatOccupants == null || seatRoles == null)
+        {
+            BuildTables();
+        }
+        else
+        {
+            Array.Clear(seatOccupants, 0, seatOccupants.Length);
+            Array.Clear(seatRoles, 0, seatRoles.Length);
+        }
+
+        noisePenaltyTimer = 0f;
+        hasNoiseConflict = false;
+        isDayActive = true;
+
+        if (IsPoweredOn)
+        {
+            IsPoweredOn = false;
+            if (notifyPowerLoad)
+            {
+                GameEvents.OnPowerLoadChanged?.Invoke(-basePowerLoad);
+            }
+        }
+
+        UpdateVisuals();
+        UpdateZoneVisual();
     }
 
     [ContextMenu("Rebuild Tables")]
@@ -174,6 +229,7 @@ public class ZoneController : MonoBehaviour
     public void SetPower(bool state)
     {
         if (IsPoweredOn == state) return;
+        if (!isDayActive && state) return;
 
         IsPoweredOn = state;
         UpdateVisuals();
