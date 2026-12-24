@@ -41,6 +41,8 @@ public class StudentAI : MonoBehaviour
 
     public StudentArchetypeData Archetype => archetype;
     public ZoneController CurrentZone => currentZone;
+    public ZoneFitResult CurrentZoneFit => currentZoneFit;
+    public bool IsInUnsuitableZone => currentZone != null && currentZoneFit == ZoneFitResult.Rejected;
     public int SeatsRequired => archetype != null ? Mathf.Max(1, archetype.seatsRequired) : Mathf.Max(1, fallbackSeatsRequired);
 
     private float MaxWaitTime => archetype != null ? archetype.maxWaitTime : maxWaitTime;
@@ -83,6 +85,7 @@ public class StudentAI : MonoBehaviour
         exitPoint = exitLocation;
         onReleaseWaitingSpot = releaseWaitingCallback;
         studyTimer = 0f;
+        currentZoneFit = ZoneFitResult.Perfect;
         isFrozen = false;
 
         ChangeState(StudentState.WalkingToWaiting);
@@ -158,9 +161,16 @@ public class StudentAI : MonoBehaviour
 
     private void OnStartStudying()
     {
+        if (currentZone == null) return;
+
         if (IsSlowedByNoOutlet())
         {
             Debug.Log($"{GetArchetypeName()} ไม่มีปลั๊กไฟในโซน {currentZone.zoneName} -> อ่านช้าลง");
+        }
+
+        if (currentZoneFit == ZoneFitResult.Rejected)
+        {
+            Debug.Log($"{GetArchetypeName()} นั่งโซน {currentZone.zoneName} ({currentZone.zoneType}) ได้ แต่ไม่ตรงสาย");
         }
     }
 
@@ -194,11 +204,7 @@ public class StudentAI : MonoBehaviour
                 return false;
         }
 
-        if (!targetZone.allowAnyStudentType && EvaluateZoneFit(targetZone.zoneType) == ZoneFitResult.Rejected)
-        {
-            Debug.Log($"{GetArchetypeName()} ไม่สามารถนั่งโซน {targetZone.zoneName} ({targetZone.zoneType}) ได้!");
-            return false;
-        }
+        ZoneFitResult targetFit = EvaluateZoneFit(targetZone.zoneType);
 
         Transform[] newSeats;
         bool reserved;
@@ -240,9 +246,17 @@ public class StudentAI : MonoBehaviour
         currentZone = targetZone;
         assignedSeats = newSeats;
         assignedSeat = newSeats[0];
-        currentZoneFit = EvaluateZoneFit(targetZone.zoneType);
+        currentZoneFit = targetFit;
 
-        agent.SetDestination(GetSeatAnchorPosition(newSeats));
+        if (agent != null && agent.enabled && agent.isOnNavMesh)
+        {
+            agent.SetDestination(GetSeatAnchorPosition(newSeats));
+        }
+        else
+        {
+            Debug.LogWarning($"StudentAI: '{name}' ไม่อยู่บน NavMesh ตอนสั่งเดินไปโต๊ะในโซน {targetZone.zoneName}");
+        }
+
         ChangeState(StudentState.WalkingToSeat);
         return true;
     }
@@ -258,6 +272,7 @@ public class StudentAI : MonoBehaviour
         }
         assignedSeat = null;
         assignedSeats = null;
+        currentZoneFit = ZoneFitResult.Perfect;
 
         ChangeState(StudentState.Exiting);
         if (exitPoint != null && agent != null && agent.isOnNavMesh)

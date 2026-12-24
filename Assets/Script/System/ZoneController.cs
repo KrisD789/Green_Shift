@@ -22,7 +22,7 @@ public class ZoneController : MonoBehaviour
     [Tooltip("เก็บไว้เพื่อความเข้ากันได้กับค่าเดิมใน Inspector")]
     public float wrongZonePenaltyMultiplier = 1f;
 
-    [Tooltip("เปิดไว้เพื่อให้วางนักศึกษาได้ทุกห้องตามกติกา MVP")]
+    [Tooltip("คงไว้เพื่อความเข้ากันได้กับ Inspector/สคริปต์อื่น (ตอนนี้ระบบอนุญาตให้นั่งได้ทุกโซนเสมอ)")]
     public bool allowAnyStudentType = true;
 
     [Tooltip("ติ๊กเฉพาะ Tech Zone ที่มีปลั๊กไฟให้สายโน้ตบุ๊ก (L) ทำงานความเร็วปกติ")]
@@ -382,11 +382,6 @@ public class ZoneController : MonoBehaviour
             return false;
 
         StudentAI lead = groupMembers[0];
-        if (!allowAnyStudentType && lead != null && lead.EvaluateZoneFit(zoneType) == ZoneFitResult.Rejected)
-        {
-            Debug.Log($"โซน {zoneName} ({zoneType}) ไม่รองรับนักศึกษาประเภท {lead.GetArchetypeName()}!");
-            return false;
-        }
 
         int required = groupMembers.Count;
         TableSlot chosenTable = FindAvailableTable(required, preferredTableIndex, excludeTableIndex);
@@ -679,18 +674,16 @@ public class ZoneController : MonoBehaviour
             return;
         }
 
-        if (!allowAnyStudentType && draggedStudent != null && draggedStudent.EvaluateZoneFit(zoneType) == ZoneFitResult.Rejected)
-        {
-            floorHighlightRenderer.material.color = new Color(0.95f, 0.3f, 0.3f); // แดง = ห้ามวาง
-            return;
-        }
-
         StudentType resolvedType = incomingType ?? (draggedStudent != null ? draggedStudent.GetStudentType() : StudentType.General);
-        bool showWarning = WouldCauseNoiseConflict(resolvedType)
+        ZoneFitResult fit = draggedStudent != null ? draggedStudent.EvaluateZoneFit(zoneType) : ZoneFitResult.Perfect;
+
+        bool isUnsuitableFit = draggedStudent != null && fit == ZoneFitResult.Rejected;
+        bool showWarning = isUnsuitableFit
+            || WouldCauseNoiseConflict(resolvedType)
             || (resolvedType == StudentType.Laptop && !hasPowerOutlets);
 
         floorHighlightRenderer.material.color = showWarning
-            ? new Color(1f, 0.65f, 0.2f)   // ส้ม = วางได้แต่มีโทษ (เสียงดัง / ไม่มีปลั๊ก)
+            ? new Color(1f, 0.65f, 0.2f)   // ส้ม = นั่งได้ แต่ไม่ตรงสาย / เสียงดัง / ไม่มีปลั๊ก
             : new Color(0.2f, 1f, 0.75f);  // เขียวมิ้นต์ = ตรงสาย
     }
 }

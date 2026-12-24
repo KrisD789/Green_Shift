@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.Serialization;
 
 public enum DayState
 {
@@ -60,24 +61,47 @@ public class DayCycleManager : MonoBehaviour
     [Tooltip("0 = เล่นไปเรื่อยๆ ไม่มีจบ (Endless) | มากกว่า 0 = เปิดหน้า Victory เมื่อผ่านครบจำนวนวันนั้น")]
     [SerializeField] private int totalDays = 0;
 
-    [Header("ค่าเริ่มต้น (Day 1) และความเร็วในการเกิดคน")]
-    [Min(0.1f)][SerializeField] private float baseSecondsPerGameHour = 10f;
+    [Header("ควบคุมวันและสถานะสำหรับเทส")]
+    [Min(1)]
+    [Tooltip("วันที่ต้องการเริ่มตอนกด Play (1 = เริ่มปกติ | ตั้งเป็นเลขอื่นเช่น 5 หรือ 11 เพื่อเทสวันหลังๆ)")]
+    [SerializeField] private int startDayNumber = 1;
+    [Min(1)]
+    [Tooltip("เลขวันที่ต้องการกระโดดไปเทสขณะกด Play (ใช้คู่กับเมนู ⋮ → Test: Jump To Target Day)")]
+    [SerializeField] private int targetTestDay = 2;
+    [Tooltip("แสดงค่าจริงของวันปัจจุบันตอนกด Play (แก้เลขตรงนี้จะไม่เปลี่ยนวัน)")]
+    [SerializeField] private int currentDayDisplay = 1;
+    [SerializeField] private float currentSpawnIntervalDisplay;
+    [SerializeField] private float currentFailThresholdDisplay;
+
+    [Header("ความเร็วนาฬิกาและการเกิดนักศึกษา")]
+    [Tooltip("จำนวนวินาทีจริงต่อ 1 ชั่วโมงในเกม (ค่ายิ่งน้อย นาฬิกายิ่งเดินเร็ว)")]
+    [FormerlySerializedAs("baseSecondsPerGameHour")]
+    [Min(0.1f)][SerializeField] private float secondsPerGameHour = 10f;
+    [Tooltip("ระยะห่างการเกิดนักศึกษาของ Day 1 (วินาที)")]
     [Min(0.5f)][SerializeField] private float baseSpawnInterval = 6f;
+    [Tooltip("ลดระยะห่างการเกิดลงวันละกี่วินาที (ยิ่งสูง นักศึกษายิ่งมาถี่เร็วขึ้น)")]
     [Min(0f)][SerializeField] private float spawnIntervalDecreasePerDay = 0.4f;
+    [Tooltip("เพดานต่ำสุดของระยะห่างการเกิด (ไม่ให้เกิดถี่เกินค่านี้)")]
     [Min(0.5f)][SerializeField] private float minSpawnInterval = 2f;
     [Min(0f)][SerializeField] private float firstSpawnDelay = 1f;
 
     [Header("ความพึงพอใจประจำวัน (รีเซ็ตทุกเช้า)")]
+    [Tooltip("ความพึงพอใจเริ่มต้นทุกเช้า (08:00 น.)")]
     [Range(0f, 100f)][SerializeField] private float startingSatisfaction = 80f;
-    [Range(0f, 100f)][SerializeField] private float baseMinSatisfaction = 20f;
-    [Min(0f)][SerializeField] private float satisfactionThresholdIncreasePerDay = 3f;
-    [Range(0f, 95f)][SerializeField] private float maxMinSatisfaction = 50f;
+    [Tooltip("เกณฑ์แพ้ (Game Over) ของ Day 1 — ต่ำกว่านี้ระหว่างวันจะแพ้ทันที")]
+    [Range(0f, 100f)][SerializeField] private float day1FailSatisfaction = 20f;
+    [Tooltip("เกณฑ์แพ้ที่จะเพิ่มขึ้นทุกวันถัดไป")]
+    [FormerlySerializedAs("satisfactionThresholdIncreasePerDay")]
+    [Min(0f)][SerializeField] private float failIncreasePerDay = 3f;
+    [Tooltip("เพดานสูงสุดของเกณฑ์แพ้ ไม่ให้ไต่เกินนี้แม้เล่นไปเรื่อยๆ")]
+    [Range(0f, 95f)][SerializeField] private float maxFailSatisfaction = 50f;
 
     [Header("ทยอยปลดล็อกสายนักศึกษา (ไม่บังคับ — ปล่อยว่าง = ใช้ชุดจาก StudentSpawner)")]
     [SerializeField] private DayPrefabUnlock[] prefabUnlocks;
 
     [Header("UI Events (ผูกเปิด-ปิด Panel และข้อความทั้งหมดที่สคริปต์นี้ที่เดียว)")]
     public UnityEvent onResetDaySystems;
+    public UnityEvent<string> onDayLabelText;
     public UnityEvent onDaySummary;
     public UnityEvent<string> onSummaryText;
     public UnityEvent onVictory;
@@ -103,9 +127,21 @@ public class DayCycleManager : MonoBehaviour
             zones = FindObjectsByType<ZoneController>(FindObjectsSortMode.None);
         }
 
+        if (timeSystem == null) timeSystem = FindFirstObjectByType<TimeSystem>();
+        if (spawner == null) spawner = FindFirstObjectByType<StudentSpawner>();
         if (energyCarbonSystem == null) energyCarbonSystem = FindFirstObjectByType<EnergyCarbonSystem>();
         if (satisfactionSystem == null) satisfactionSystem = FindFirstObjectByType<SatisfactionSystem>();
         if (evaluationSystem == null) evaluationSystem = FindFirstObjectByType<DayEvaluationSystem>();
+
+        if (timeSystem == null)
+        {
+            Debug.LogWarning("DayCycleManager: ไม่พบ TimeSystem ในฉาก (เช็กว่าไม่ได้ปิด Active หรือลืมลากใส่)");
+        }
+
+        if (spawner == null)
+        {
+            Debug.LogWarning("DayCycleManager: ไม่พบ StudentSpawner ในฉาก (เช็กว่าไม่ได้ปิด Active หรือลืมลากใส่)");
+        }
     }
 
     private void OnEnable()
@@ -147,7 +183,13 @@ public class DayCycleManager : MonoBehaviour
             evaluationSystem.ResetAllProgress();
         }
 
-        StartDay(0);
+        int targetIndex = Mathf.Max(0, startDayNumber - 1);
+        if (targetIndex > 0)
+        {
+            Debug.LogWarning($"DayCycleManager: เริ่มเทสที่ Day {startDayNumber} (อย่าลืมปรับ Start Day Number กลับเป็น 1 ก่อนใช้งานจริง)");
+        }
+
+        StartDay(targetIndex);
     }
 
     public void RetryCurrentDay() => StartDay(currentDayIndex);
@@ -163,6 +205,9 @@ public class DayCycleManager : MonoBehaviour
         StartDay(currentDayIndex + 1);
     }
 
+    // ใช้เรียกจากปุ่มเทสหรือสคริปต์อื่นด้วยเลขวันจริง (1, 2, 3, ...)
+    public void StartDayByNumber(int dayNumber) => StartDay(Mathf.Max(0, dayNumber - 1));
+
     public void StartDay(int dayIndex)
     {
         currentDayIndex = totalDays > 0
@@ -170,6 +215,10 @@ public class DayCycleManager : MonoBehaviour
             : Mathf.Max(0, dayIndex);
 
         currentConfig = BuildConfigForDay(currentDayIndex);
+
+        currentDayDisplay = CurrentDayNumber;
+        currentSpawnIntervalDisplay = currentConfig.spawnInterval;
+        currentFailThresholdDisplay = currentConfig.minSatisfactionThreshold;
 
         LastGameOverReason = GameOverReason.None;
         Time.timeScale = 1f;
@@ -196,8 +245,9 @@ public class DayCycleManager : MonoBehaviour
         }
         if (evaluationSystem != null) evaluationSystem.ResetDailyStats();
 
-        // ปิดหน้าต่างสรุป / Winner / Game Over
+        // ปิดหน้าต่างสรุป / Winner / Game Over และอัปเดตป้ายเลขวัน
         onResetDaySystems?.Invoke();
+        onDayLabelText?.Invoke(CurrentDayLabel);
 
         CurrentState = DayState.Playing;
 
@@ -227,16 +277,16 @@ public class DayCycleManager : MonoBehaviour
             baseSpawnInterval - (spawnIntervalDecreasePerDay * safeIndex)
         );
 
-        float safeCap = Mathf.Min(maxMinSatisfaction, Mathf.Max(0f, startingSatisfaction - 5f));
+        float safeCap = Mathf.Min(maxFailSatisfaction, Mathf.Max(0f, startingSatisfaction - 5f));
         float computedMinSatisfaction = Mathf.Min(
             safeCap,
-            baseMinSatisfaction + (satisfactionThresholdIncreasePerDay * safeIndex)
+            day1FailSatisfaction + (failIncreasePerDay * safeIndex)
         );
 
         return new DayConfig
         {
             dayLabel = $"Day {dayNumber}",
-            realSecondsPerGameHour = Mathf.Max(0.1f, baseSecondsPerGameHour),
+            realSecondsPerGameHour = Mathf.Max(0.1f, secondsPerGameHour),
             spawnInterval = computedSpawnInterval,
             firstSpawnDelay = Mathf.Max(0f, firstSpawnDelay),
             allowedStudentPrefabs = GetAllowedPrefabsForDay(dayNumber),
@@ -337,4 +387,48 @@ public class DayCycleManager : MonoBehaviour
         if (spawner != null) spawner.StopSpawning();
         if (timeSystem != null) timeSystem.StopDay();
     }
+
+    #region คำสั่งสำหรับเทสใน Editor (คลิกขวา/ปุ่ม ⋮ ที่หัวคอมโพเนนต์ตอนกด Play)
+
+    [ContextMenu("Test: Jump To Target Day")]
+    public void JumpToTargetTestDay()
+    {
+        if (!CheckPlayingForDebug()) return;
+        StartDayByNumber(targetTestDay);
+    }
+
+    [ContextMenu("Test: Next Day (+1)")]
+    private void DebugNextDay()
+    {
+        if (!CheckPlayingForDebug()) return;
+        StartNextDay();
+    }
+
+    [ContextMenu("Test: Previous Day (-1)")]
+    private void DebugPreviousDay()
+    {
+        if (!CheckPlayingForDebug()) return;
+        StartDay(Mathf.Max(0, currentDayIndex - 1));
+    }
+
+    [ContextMenu("Test: Finish Current Day (20:00)")]
+    private void DebugFinishDay()
+    {
+        if (!CheckPlayingForDebug()) return;
+        if (CurrentState != DayState.Playing)
+        {
+            Debug.LogWarning("DayCycleManager: ต้องอยู่ในสถานะ Playing เท่านั้นจึงจะบังคับจบวันได้");
+            return;
+        }
+        HandleDayEnded();
+    }
+
+    private bool CheckPlayingForDebug()
+    {
+        if (Application.isPlaying) return true;
+        Debug.LogWarning("DayCycleManager: กรุณากด Play ก่อนใช้งานคำสั่งเทสครับ");
+        return false;
+    }
+
+    #endregion
 }
