@@ -49,6 +49,7 @@ public class DayCycleManager : MonoBehaviour
     [SerializeField] private EnergyCarbonSystem energyCarbonSystem;
     [SerializeField] private SatisfactionSystem satisfactionSystem;
     [SerializeField] private DayEvaluationSystem evaluationSystem;
+    [SerializeField] private UpgradeManager upgradeManager;
 
     [Tooltip("เว้นว่างได้ ระบบจะค้นหา ZoneController ทั้งหมดในฉากให้อัตโนมัติ")]
     [SerializeField] private ZoneController[] zones;
@@ -132,6 +133,7 @@ public class DayCycleManager : MonoBehaviour
         if (energyCarbonSystem == null) energyCarbonSystem = FindFirstObjectByType<EnergyCarbonSystem>();
         if (satisfactionSystem == null) satisfactionSystem = FindFirstObjectByType<SatisfactionSystem>();
         if (evaluationSystem == null) evaluationSystem = FindFirstObjectByType<DayEvaluationSystem>();
+        if (upgradeManager == null) upgradeManager = FindFirstObjectByType<UpgradeManager>();
 
         if (timeSystem == null)
         {
@@ -178,9 +180,10 @@ public class DayCycleManager : MonoBehaviour
 
     public void StartNewGame()
     {
-        if (resetProgressOnNewGame && evaluationSystem != null)
+        if (resetProgressOnNewGame)
         {
-            evaluationSystem.ResetAllProgress();
+            if (evaluationSystem != null) evaluationSystem.ResetAllProgress();
+            if (upgradeManager != null) upgradeManager.ResetAllUpgrades();
         }
 
         int targetIndex = Mathf.Max(0, startDayNumber - 1);
@@ -215,6 +218,8 @@ public class DayCycleManager : MonoBehaviour
             : Mathf.Max(0, dayIndex);
 
         currentConfig = BuildConfigForDay(currentDayIndex);
+
+        if (upgradeManager != null) upgradeManager.SetCurrentDay(CurrentDayNumber);
 
         currentDayDisplay = CurrentDayNumber;
         currentSpawnIntervalDisplay = currentConfig.spawnInterval;

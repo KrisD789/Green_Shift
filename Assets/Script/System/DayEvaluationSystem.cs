@@ -85,7 +85,7 @@ public class DayEvaluationSystem : MonoBehaviour
 
             float ecoBonus = (maxPassingCarbon - finalCarbon) * 2f;
             float satisfactionMultiplier = Mathf.Clamp01(finalSatisfaction / 100f);
-            float totalEarned = (baseGreenPointsReward + ecoBonus) * satisfactionMultiplier;
+            float totalEarned = Mathf.Round((baseGreenPointsReward + ecoBonus) * satisfactionMultiplier);
             LastEarnedGreenPoints = totalEarned;
 
             if (greenPointsData != null)
@@ -115,5 +115,14 @@ public class DayEvaluationSystem : MonoBehaviour
             Debug.Log(report);
             return report;
         }
+    }
+
+    public bool TrySpendGreenPoints(float amount)
+    {
+        if (greenPointsData == null || amount < 0f) return false;
+        if (greenPointsData.Value < amount) return false;
+
+        greenPointsData.Value -= amount;
+        return true;
     }
 }

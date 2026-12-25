@@ -17,6 +17,8 @@ public class StudentArchetypeUI : MonoBehaviour
     [Tooltip("ข้อความต่อท้าย % ตอนช้าลง (เช่น ' !' — ปล่อยว่างได้กันล้นกรอบ)")]
     [SerializeField] private string slowedTextSuffix = "";
 
+
+
     private StudentAI studentAI;
     private Camera mainCam;
     private GameObject canvasObj;

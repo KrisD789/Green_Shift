@@ -10,6 +10,36 @@ public class TableSlot
     public List<int> seatIndices = new List<int>();
 }
 
+[Serializable]
+public struct ZoneUpgradeModifiers
+{
+    public float powerAdd;
+    public float powerMultiplier;
+    public float noiseAmountAdd;
+    public float noiseAmountMultiplier;
+    public float noiseIntervalAdd;
+    public float noiseIntervalMultiplier;
+    public float laptopSpeedAdd;
+    public float laptopSpeedMultiplier;
+    public bool unlockPowerOutlets;
+
+    public static ZoneUpgradeModifiers CreateDefault()
+    {
+        return new ZoneUpgradeModifiers
+        {
+            powerAdd = 0f,
+            powerMultiplier = 1f,
+            noiseAmountAdd = 0f,
+            noiseAmountMultiplier = 1f,
+            noiseIntervalAdd = 0f,
+            noiseIntervalMultiplier = 1f,
+            laptopSpeedAdd = 0f,
+            laptopSpeedMultiplier = 1f,
+            unlockPowerOutlets = false
+        };
+    }
+}
+
 public class ZoneController : MonoBehaviour
 {
     [Header("ข้อมูลพื้นฐานของโซน")]
@@ -59,8 +89,16 @@ public class ZoneController : MonoBehaviour
     public bool HasNoiseConflict => hasNoiseConflict;
     public IReadOnlyList<TableSlot> Tables => tables;
 
+    private bool hasCachedDefaults = false;
+    private float defaultBasePowerLoad;
+    private float defaultNoisePenaltyAmount;
+    private float defaultNoisePenaltyInterval;
+    private float defaultLaptopSlowSpeedMultiplier;
+    private bool defaultHasPowerOutlets;
+
     private void Awake()
     {
+        CacheDefaultsIfNeeded();
         BuildTables();
         UpdateVisuals();
         UpdateZoneVisual();
@@ -685,5 +723,38 @@ public class ZoneController : MonoBehaviour
         floorHighlightRenderer.material.color = showWarning
             ? new Color(1f, 0.65f, 0.2f)   // ส้ม = นั่งได้ แต่ไม่ตรงสาย / เสียงดัง / ไม่มีปลั๊ก
             : new Color(0.2f, 1f, 0.75f);  // เขียวมิ้นต์ = ตรงสาย
+    }
+
+    private void CacheDefaultsIfNeeded()
+    {
+        if (hasCachedDefaults) return;
+        defaultBasePowerLoad = basePowerLoad;
+        defaultNoisePenaltyAmount = noisePenaltyAmount;
+        defaultNoisePenaltyInterval = noisePenaltyInterval;
+        defaultLaptopSlowSpeedMultiplier = laptopSlowSpeedMultiplier;
+        defaultHasPowerOutlets = hasPowerOutlets;
+        hasCachedDefaults = true;
+    }
+
+    public void ApplyUpgradeModifiers(ZoneUpgradeModifiers mods, float minPowerLoad = 4f)
+    {
+        CacheDefaultsIfNeeded();
+
+        basePowerLoad = Mathf.Max(minPowerLoad, (defaultBasePowerLoad + mods.powerAdd) * mods.powerMultiplier);
+        noisePenaltyAmount = Mathf.Max(0f, (defaultNoisePenaltyAmount + mods.noiseAmountAdd) * mods.noiseAmountMultiplier);
+        noisePenaltyInterval = Mathf.Max(0.1f, (defaultNoisePenaltyInterval + mods.noiseIntervalAdd) * mods.noiseIntervalMultiplier);
+        laptopSlowSpeedMultiplier = Mathf.Clamp((defaultLaptopSlowSpeedMultiplier + mods.laptopSpeedAdd) * mods.laptopSpeedMultiplier, 0.1f, 1f);
+        hasPowerOutlets = defaultHasPowerOutlets || mods.unlockPowerOutlets;
+    }
+
+    public void ResetUpgradesToDefault()
+    {
+        CacheDefaultsIfNeeded();
+
+        basePowerLoad = defaultBasePowerLoad;
+        noisePenaltyAmount = defaultNoisePenaltyAmount;
+        noisePenaltyInterval = defaultNoisePenaltyInterval;
+        laptopSlowSpeedMultiplier = defaultLaptopSlowSpeedMultiplier;
+        hasPowerOutlets = defaultHasPowerOutlets;
     }
 }
